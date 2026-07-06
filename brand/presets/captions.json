@@ -1,0 +1,72 @@
+{
+  "name": "benjaminseda",
+  "_what": "@realbenjaminseda caption preset. Rules: brand/prompts/caption_rules.md, brand/feedback_rules.md Section B.",
+  "video": {
+    "width": 2160,
+    "height": 3840
+  },
+  "fonts_dir": "fonts",
+  "weights": {
+    "mute": "Inter",
+    "base": "Inter",
+    "soft": "Inter",
+    "strong": "Poppins Bold",
+    "emphasis": "Poppins Bold",
+    "payoff": "Poppins ExtraBold"
+  },
+  "default_weight": "base",
+  "font_size_px": 150,
+  "sizes": {
+    "base": 100,
+    "emph": 110,
+    "strong": 115,
+    "peak": 120
+  },
+  "italic_fax": -0.12,
+  "colors": {
+    "speaker": "FFFFFF",
+    "guest": "FFD700"
+  },
+  "default_voice": "speaker",
+  "number_color": "FFD700",
+  "layout": {
+    "y_percent_from_top": 70,
+    "max_chars_per_line": 18,
+    "max_words_per_screen": 3
+  },
+  "casing": "lowercase",
+  "punctuation": "none",
+  "shadow": {
+    "enabled": true,
+    "mode": "premiere",
+    "premiere_layer2": true,
+    "offset_x": 3,
+    "premiere_offset_y": 4,
+    "premiere_sigma": 48,
+    "premiere_border": 13,
+    "premiere_intensity": 0.7,
+    "offset_x2": 7,
+    "premiere_offset_y2": 11,
+    "premiere_sigma2": 20,
+    "premiere_border2": 6,
+    "premiere_intensity2": 1.0,
+    "color": "000000"
+  },
+  "animation": {
+    "position_drop_px": 16,
+    "position_drop_duration_ms": 500,
+    "opacity_from": 0.9,
+    "opacity_fade_duration_ms": 83
+  },
+  "timing": {
+    "onset_correct": true,
+    "min_cue_dur": 0.4,
+    "sync_to_cut_frame": true
+  },
+  "emphasis_rule": "Bold the head noun or main verb of every chunk. Color all numerals yellow. Target 100% chunk coverage.",
+  "chunking_rule": "Break at phrase/clause boundaries only. Same prosodic-syntactic model as cut insertion (feedback_rules A6).",
+  "auto_emphasis": {
+    "numbers": "emphasis",
+    "mode": "head_noun_or_verb_per_chunk"
+  }
+}

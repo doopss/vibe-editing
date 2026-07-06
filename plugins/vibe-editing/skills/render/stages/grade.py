@@ -8,6 +8,7 @@ Config:
 from __future__ import annotations
 
 from _util import run as ff
+from fast_encode import encoder_args_for
 
 VERSION = "1.0.0"
 
@@ -17,9 +18,10 @@ DEFAULT_GRADE = "eq=contrast=1.06:saturation=1.08:gamma=0.98,colorbalance=rm=0.0
 def run(work_dir, config, inputs, inputs_meta, project, manifest, out_path):
     prior = inputs[list(inputs.keys())[-1]]  # last upstream output
     filt = config.get("filter", DEFAULT_GRADE)
+    venc = encoder_args_for(prior, tier="intermediate", bitrate="12M")
     ff(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", prior,
         "-vf", filt,
-        "-c:v", "h264_videotoolbox", "-b:v", "20M", "-tag:v", "avc1", "-pix_fmt", "yuv420p",
+        *venc,
         "-c:a", "copy", "-movflags", "+faststart", str(out_path)])
 
     upstream_meta = inputs_meta.get(list(inputs_meta.keys())[-1], {}) if inputs_meta else {}

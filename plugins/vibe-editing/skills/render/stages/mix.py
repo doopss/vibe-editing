@@ -15,8 +15,9 @@ from __future__ import annotations
 from pathlib import Path
 
 from _util import run as ff, resolve_path
+from fast_encode import encoder_args_for
 
-VERSION = "1.1.0"  # 1.1.0: music=null/"" → voice-only (no bed)
+VERSION = "1.1.1"  # 1.1.1: force 48kHz stereo AAC on delivery (96kHz breaks IG/some players)
 
 
 def run(work_dir, config, inputs, inputs_meta, project, manifest, out_path):
@@ -26,13 +27,15 @@ def run(work_dir, config, inputs, inputs_meta, project, manifest, out_path):
         voice_lufs = config.get("voice_lufs", -16)
         limiter = config.get("limiter", 0.45)
         upstream_meta = inputs_meta.get(list(inputs_meta.keys())[-1], {}) if inputs_meta else {}
+        venc = encoder_args_for(prior, tier="delivery", bitrate="14M")
         ff(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
             "-i", prior,
             "-af", f"highpass=f=80,loudnorm=I={voice_lufs}:LRA=11:TP=-1.5,"
                    f"alimiter=limit={limiter}:level=disabled",
             "-map", "0:v", "-map", "0:a",
-            "-c:v", "h264_videotoolbox", "-b:v", "14M", "-tag:v", "avc1", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out_path)])
+            *venc,
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+            "-movflags", "+faststart", str(out_path)])
         return {"out": str(out_path), "meta": {
             "music": None, "voice_lufs": voice_lufs, "limiter": limiter,
             "fps": upstream_meta.get("fps"),
@@ -54,12 +57,13 @@ def run(work_dir, config, inputs, inputs_meta, project, manifest, out_path):
           f"afade=t=in:st=0:d={fade_in},afade=t=out:st={afade_out_st}:d={fade_out}[m];"
           f"[v][m]amix=inputs=2:duration=first:normalize=0,alimiter=limit={limiter}:level=disabled[a]")
 
+    venc = encoder_args_for(prior, tier="delivery", bitrate="14M")
     ff(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
         "-i", prior, "-i", str(music),
         "-filter_complex", fc,
         "-map", "0:v", "-map", "[a]",
-        "-c:v", "h264_videotoolbox", "-b:v", "14M", "-tag:v", "avc1", "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out_path)])
+        *venc,
+        "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", str(out_path)])
 
     return {"out": str(out_path), "meta": {
         "music": str(music),

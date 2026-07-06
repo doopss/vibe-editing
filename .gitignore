@@ -10,3 +10,9 @@ out/
 __pycache__/
 *.pyc
 .DS_Store
+plugins/vibe-editing/config/keys.env
+config/keys.env
+downloads/
+projects/**/00_SOURCE/
+projects/**/10_WORK/
+projects/**/20_DELIVER/

@@ -47,6 +47,7 @@ import json
 from pathlib import Path
 
 from _util import run as ff, resolve_path, ffprobe_fps
+from fast_encode import encoder_args_for
 
 import os as _os, sys as _sys
 try:
@@ -57,7 +58,8 @@ try:
 except Exception:
     _snap = None
 
-VERSION = "1.3.0"  # 1.3.0: SNAP each segment in/out to inter-word silence (acoustic, _shared/snap_silence)
+VERSION = "1.4.0"  # 1.4.0: optional post-concat jumpcut via config.jumpcut (dead-air pacing)
+                   # 1.3.0: SNAP each segment in/out to inter-word silence (acoustic, _shared/snap_silence)
                    #        + 12ms fade-out per seam = clean splices BY DEFAULT (no mid-word cut/pop), not
                    #        just gated by audit-audio. Falls back to the raw boundary if snap fails/degenerate;
                    #        disable via config "snap_silence": false. (Guest159 → make the cutter safe, not just caught.)
@@ -108,12 +110,13 @@ def run(work_dir, config, inputs, inputs_meta, project, manifest, out_path):
         if dur > 0.05:
             fade += f",afade=t=out:st={max(0.0, dur - 0.012):.3f}:d=0.012"
         seg = seg_dir / f"seg_{i:02d}.mp4"
+        venc = encoder_args_for(str(seg_v), tier="intermediate", bitrate="12M")
         ff(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
             "-ss", f"{in_t:.3f}", "-i", str(seg_v),
             "-ss", f"{in_t:.3f}", "-i", str(seg_a),
             "-t", f"{dur:.3f}",
             "-map", "0:v", "-map", "1:a",
-            "-c:v", "h264_videotoolbox", "-b:v", "25M", "-tag:v", "avc1", "-pix_fmt", "yuv420p",
+            *venc,
             "-c:a", "aac", "-b:a", "192k",
             "-af", fade,
             "-movflags", "+faststart", str(seg)])
@@ -127,26 +130,62 @@ def run(work_dir, config, inputs, inputs_meta, project, manifest, out_path):
         fc_inputs += ["-i", str(f)]
         fc_streams.append(f"[{i}:v:0][{i}:a:0]")
     fc = "".join(fc_streams) + f"concat=n={len(seg_files)}:v=1:a=1[v][a]"
+    venc = encoder_args_for(str(seg_files[0]), tier="intermediate", bitrate="12M")
     ff(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
         *fc_inputs, "-filter_complex", fc, "-map", "[v]", "-map", "[a]",
-        "-c:v", "h264_videotoolbox", "-b:v", "20M", "-tag:v", "avc1", "-pix_fmt", "yuv420p",
+        *venc,
         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out_path)])
 
+    # Optional dead-air jumpcut on RAW concat (before loudnorm downstream).
+    jc = config.get("jumpcut")
+    jumped = False
+    if jc:
+        import subprocess as _jc_sp
+        tight = out_path.parent / f"{out_path.stem}_tight.mp4"
+        jumpcut_py = Path(VIBE_ROOT) / "skills" / "caption-clips" / "scripts" / "jumpcut.py"
+        jc_cmd = [
+            _sys.executable, str(jumpcut_py), str(out_path), str(tight),
+            "--max-pause", str(jc.get("max_pause", 0.15)),
+            f"--noise={jc.get('noise', '-26dB')}",
+            "--min-detect", str(jc.get("min_detect", 0.18)),
+        ]
+        if jc.get("crf") is not None:
+            jc_cmd += ["--crf", str(jc["crf"])]
+        r = _jc_sp.run(jc_cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError(f"jumpcut failed: {(r.stderr or r.stdout)[-500:]}")
+        print((r.stdout or r.stderr).strip(), flush=True)
+        out_path.unlink(missing_ok=True)
+        tight.rename(out_path)
+        jumped = True
+
     fps = ffprobe_fps(out_path)
-    # Boundaries from MEASURED per-segment frame counts, not round(cum_t*fps): ffmpeg's -t keeps
-    # frames with pts < t (effectively ceil), so the arithmetic boundary drifts 1 frame per seam
-    # and downstream consumers (reframe --cut-frames resets, split-section extraction) cut a frame
-    # early. Counting each segment file is exact by construction.
     import subprocess as _sp
     boundaries = []
-    cum_f = 0
-    for d, f in zip(durs, seg_files):
+    if jumped:
+        dur_j = float(_sp.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", str(out_path)],
+            capture_output=True, text=True, check=True).stdout.strip())
         out = _sp.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames",
-                       "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", str(f)],
+                       "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", str(out_path)],
                       capture_output=True, text=True, check=True)
         n = int(out.stdout.strip())
-        boundaries.append({"in_frame": cum_f, "out_frame": cum_f + n, "duration_s": d})
-        cum_f += n
+        boundaries = [{"in_frame": 0, "out_frame": n, "duration_s": round(dur_j, 3)}]
+        durs = [round(dur_j, 3)]
+    else:
+        # Boundaries from MEASURED per-segment frame counts, not round(cum_t*fps): ffmpeg's -t keeps
+        # frames with pts < t (effectively ceil), so the arithmetic boundary drifts 1 frame per seam
+        # and downstream consumers (reframe --cut-frames resets, split-section extraction) cut a frame
+        # early. Counting each segment file is exact by construction.
+        cum_f = 0
+        for d, f in zip(durs, seg_files):
+            out = _sp.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames",
+                           "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", str(f)],
+                          capture_output=True, text=True, check=True)
+            n = int(out.stdout.strip())
+            boundaries.append({"in_frame": cum_f, "out_frame": cum_f + n, "duration_s": d})
+            cum_f += n
 
     return {"out": str(out_path), "meta": {
         "fps": fps,

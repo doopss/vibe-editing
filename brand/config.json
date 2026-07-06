@@ -1,0 +1,97 @@
+{
+  "_comment": "@realbenjaminseda project config — copy to <project>/10_WORK/multicam_config.json per job",
+  "project_root": "C:/vibe/projects/<YYYY-MM-DD>_<slug>",
+  "client_slug": "BENJAMINSEDA",
+  "context": "Solo dating-advice creator (@realbenjaminseda). Mix of talking-head tips and in-person approach footage. Bold claim or number/stat hooks. Ends with comment CTA when possible. Tight, fast, 60-70s max.",
+
+  "vocab": [
+    "Benjamin",
+    "Benji",
+    "Seda",
+    "realbenjaminseda",
+    "Atlas Advisory",
+    "Hinge",
+    "Tinder",
+    "Bumble",
+    "Instagram",
+    "DM",
+    "DMs"
+  ],
+
+  "caption_preset": "brand/presets/captions.json",
+  "caption_rules": "brand/prompts/caption_rules.md",
+  "feedback_rules": "brand/feedback_rules.md",
+  "logo": "brand/logos/atlas-advisory-logo.png",
+  "editorial_sop": "brand/editorial_sop.md",
+  "clip_select_prompt": "brand/prompts/clip_select.md",
+
+  "reframe": {
+    "talking_head": {
+      "preset": "talking-head",
+      "zoom_wide": 1.4,
+      "zoom_punch": 1.55,
+      "punch_in_relative": "1.12-1.15",
+      "eye_y": 0.30,
+      "cx": 0.50,
+      "res": "1080"
+    },
+    "approach": { "preset": "talking-head", "zoom": 1.2, "eye_y": 0.35, "cx": 0.50, "res": "4k", "_note": "best judgment — not forced center" }
+  },
+
+  "mix": {
+    "voice_lufs": -16,
+    "music_lufs": -30,
+    "limiter": 0.45
+  },
+
+  "constraints": {
+    "target_duration_sec": 60,
+    "max_duration_sec": 70,
+    "never_open_on_question": true,
+    "tight_cuts": true,
+    "fast_pacing": true,
+    "needs_jumpcut": true
+  },
+
+  "pacing": {
+    "_source": "brand/reference_analysis.json + brand/feedback_rules.md",
+    "target_edit_events_per_min": 55,
+    "min_edit_events_per_min": 40,
+    "shot_length_sec": { "min": 1.5, "max": 4.5 },
+    "max_shot_over_median_multiplier": 2.0,
+    "hook_edit_within_sec": 3.0,
+    "max_consecutive_identical_crop": 3,
+    "punch_in_relative": [1.12, 1.15],
+    "median_edit_gap_sec": 0.67,
+    "prosodic_cut": {
+      "rms_dip_db_below_rolling": 12,
+      "min_dip_ms": 120,
+      "require_clause_boundary": true
+    },
+    "jumpcut": {
+      "max_pause_sec": 0.15,
+      "noise_floor_db_below_mean": 8,
+      "run_before_loudnorm": true
+    }
+  },
+
+  "captions": {
+    "y_percent_from_top": 70,
+    "y_percent_range": [65, 75],
+    "casing": "lowercase",
+    "punctuation": "none",
+    "emphasis_coverage_min_pct": 95,
+    "face_overlap_max_pct": 0,
+    "overlay_sync_max_frame_offset": 0
+  },
+
+  "edit_style": "brand/edit_style.md",
+
+  "fast_render": {
+    "doc": "brand/fast_render.md",
+    "proxy": "10_WORK/proxy_1080.mp4",
+    "encoder": "auto",
+    "whisper_model": "small",
+    "script": "scripts/render_fast.py"
+  }
+}

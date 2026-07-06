@@ -59,11 +59,10 @@ def load_zshrc_api_keys() -> None:
 def transcribe_clip(source: str, start: float, end: float,
                      api_key: str, model: str = 'whisper-large-v3') -> list[dict]:
     """Extract audio for [start, end] from source, send to Groq, return words."""
-    import requests, os
-    # Unique temp per PROCESS (+ start for multi-chunk within one) so PARALLEL clips never clobber
-    # each other's extracted audio. A fixed path keyed only by start (=0 for every clip) caused
-    # cross-contaminated captions when clips transcribed concurrently — never again.
-    audio = f'/tmp/_transcribe_lv3_{os.getpid()}_{int(start*1000)}.mp3'
+    import requests, os, tempfile
+    # Unique temp per process — Windows-safe (not /tmp).
+    fd, audio = tempfile.mkstemp(suffix=".mp3", prefix="transcribe_lv3_")
+    os.close(fd)
     subprocess.run([
         'ffmpeg', '-y', '-hide_banner', '-loglevel', 'error',
         '-ss', f'{start:.3f}', '-to', f'{end:.3f}', '-i', source,
@@ -137,7 +136,7 @@ def _local_fallback(args) -> int:
             'clip_index': 0, 'source_start': args.start, 'source_end': args.end,
             'duration': round(args.end - args.start, 3), 'words': words,
         }, indent=2))
-        print(f'{len(words)} words → {args.out}')
+        print(f'{len(words)} words -> {args.out}')
         return 0
     args.out.mkdir(parents=True, exist_ok=True)
     b = json.loads(args.boundaries.read_text())
@@ -182,7 +181,7 @@ def main() -> int:
             'duration': round(args.end - args.start, 3), 'words': words,
         }
         args.out.write_text(json.dumps(out, indent=2))
-        print(f'{len(words)} words → {args.out}')
+        print(f'{len(words)} words -> {args.out}')
         return 0
 
     # Batch mode

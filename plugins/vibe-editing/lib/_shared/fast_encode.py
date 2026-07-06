@@ -1,23 +1,12 @@
 #!/usr/bin/env python3
-"""Brand FAST-RENDER STANDARD — single source of truth for video encoder args (locked 2026-06-05).
+"""Brand FAST-RENDER STANDARD — single source of truth for video encoder args.
 
-Apple Silicon has dedicated hardware video encoders (VideoToolbox). On Operator's M3 Max,
-`h264_videotoolbox` benchmarked ~4x faster than `libx264 -crf12 -preset slow` at 4K
-(13.1s -> 3.0s for 8s of 2160x3840) at comparable file size — and it runs on the media
-engine instead of pinning the CPU, which also frees cores for parallelism. USE IT for every
-delivery / intermediate / proxy render. Reserve libx264 ONLY for a final archival master
-where max quality-per-bit matters (tier='master').
+Hardware priority (auto): VideoToolbox (Mac) → NVENC → QSV → AMF → libx264.
 
-Any video skill should call encoder_args() instead of hand-writing '-c:v libx264 ...':
-
-    import sys, os; sys.path.insert(0, VIBE_SHARED)
-    from fast_encode import encoder_args
-    cmd = [ffmpeg, ..., *encoder_args(width, height, ffmpeg, tier="delivery"), "-c:a","aac", out]
-
-Env overrides (flip behaviour without code edits):
-    VIBE_ENCODER=x264   force software libx264 everywhere
-    VIBE_ENCODER=vt     force VideoToolbox everywhere (even master)
-    VIBE_FAST=0         alias for VIBE_ENCODER=x264
+Env overrides:
+    VIBE_ENCODER=auto|nvenc|qsv|amf|vt|x264
+    VIBE_FAST=0          alias for VIBE_ENCODER=x264
+    VIBE_X264_PRESET=fast  libx264 preset when software fallback is used
 """
 # ── vibe-editing portable path bootstrap (auto-inserted) ──
 import os as _os, sys as _sys
@@ -47,40 +36,64 @@ if VIBE_SHARED not in _sys.path:
     _sys.path.insert(0, VIBE_SHARED)
 # ── end bootstrap ──
 import os
+import platform
 import subprocess
 from functools import lru_cache
 
+_HW_MAP = {
+    "vt": "h264_videotoolbox",
+    "nvenc": "h264_nvenc",
+    "qsv": "h264_qsv",
+    "amf": "h264_amf",
+}
 
-@lru_cache(maxsize=8)
-def _has_vt(ffmpeg: str) -> bool:
+
+@lru_cache(maxsize=4)
+def _available_hw(ffmpeg: str) -> tuple[str, ...]:
     try:
         out = subprocess.run([ffmpeg, "-hide_banner", "-encoders"],
                              capture_output=True, text=True, timeout=15).stdout
-        return "h264_videotoolbox" in out
+        found = []
+        for key, codec in _HW_MAP.items():
+            if codec in out:
+                found.append(key)
+        return tuple(found)
     except Exception:
-        return False
+        return ()
 
 
-def _bitrate_for(width: int, height: int) -> str:
-    """Resolution-aware VBR target. Generous on purpose — most of these are intermediates
-    that get re-encoded downstream, so we protect against generational loss."""
+def _pick_hw(ffmpeg: str) -> str | None:
+    force = os.environ.get("VIBE_ENCODER", "auto").lower()
+    if os.environ.get("VIBE_FAST") == "0":
+        force = "x264"
+    if force == "x264":
+        return None
+    avail = _available_hw(ffmpeg)
+    if force in _HW_MAP:
+        return force if force in avail else None
+    # Windows: QSV usually works on Intel iGPUs; NVENC needs NVIDIA driver loaded.
+    order = ("qsv", "amf", "nvenc", "vt") if platform.system() == "Windows" else ("vt", "nvenc", "qsv", "amf")
+    for key in order:
+        if key in avail:
+            return key
+    return None
+
+
+def _bitrate_for(width: int, height: int, tier: str) -> str:
     px = int(width) * int(height)
-    if px >= 7_000_000:   # 4K (2160x3840 / 3840x2160)
-        return "50M"
-    if px >= 3_000_000:   # ~1440
-        return "24M"
-    if px >= 1_500_000:   # 1080x1920 / 1920x1080
-        return "14M"
-    return "8M"
+    if tier == "proxy":
+        return "6M"
+    if px >= 7_000_000:
+        return "40M" if tier == "delivery" else "28M"
+    if px >= 3_000_000:
+        return "20M" if tier == "delivery" else "14M"
+    if px >= 1_500_000:
+        return "14M" if tier == "delivery" else "10M"
+    return "8M" if tier == "delivery" else "5M"
 
 
 @lru_cache(maxsize=64)
 def probe_size(path: str, ffmpeg: str = "ffmpeg") -> tuple[int, int]:
-    """Return (width, height) of the first video stream in path, or (1080, 1920) as a
-    sensible 9:16 short-form fallback if probing fails. Cached per path."""
-    # Derive ffprobe from the BASENAME only. A global str-replace would corrupt a parent
-    # dir like ".../ffmpeg-full/.../bin/ffmpeg" into a bogus ".../ffprobe-full/...",
-    # silently breaking the probe -> falling back to 1080p bitrate even for 4K sources.
     _b = os.path.basename(ffmpeg)
     if "ffmpeg" in _b:
         ffprobe = os.path.join(os.path.dirname(ffmpeg), _b.replace("ffmpeg", "ffprobe"))
@@ -99,25 +112,45 @@ def probe_size(path: str, ffmpeg: str = "ffmpeg") -> tuple[int, int]:
 
 def encoder_args_for(input_path: str, ffmpeg: str = "ffmpeg", *, tier="delivery",
                       crf=18, bitrate=None):
-    """encoder_args() but auto-probe width/height from input_path. Convenience for callers
-    that don't already know the output dimensions (most common case)."""
     w, h = probe_size(input_path, ffmpeg)
     return encoder_args(w, h, ffmpeg, tier=tier, crf=crf, bitrate=bitrate)
 
 
-def encoder_args(width, height, ffmpeg, *, tier="delivery", crf=18, bitrate=None):
-    """ffmpeg video-codec args for an output.
+def _hw_args(hw: str, br: str, tier: str) -> list[str]:
+    codec = _HW_MAP[hw]
+    if hw == "vt":
+        return ["-c:v", codec, "-b:v", br, "-tag:v", "avc1", "-pix_fmt", "yuv420p"]
+    if hw == "nvenc":
+        preset = "p4" if tier == "delivery" else "p5"
+        return [
+            "-c:v", codec, "-preset", preset, "-rc", "vbr",
+            "-b:v", br, "-maxrate", br, "-bufsize", f"{int(float(br.rstrip('M')) * 2)}M",
+            "-pix_fmt", "yuv420p",
+        ]
+    if hw == "qsv":
+        return ["-c:v", codec, "-global_quality", "23", "-look_ahead", "0", "-pix_fmt", "yuv420p"]
+    if hw == "amf":
+        quality = "balanced" if tier == "delivery" else "speed"
+        return ["-c:v", codec, "-quality", quality, "-rc", "vbr_peak", "-b:v", br, "-pix_fmt", "yuv420p"]
+    return []
 
-    tier: 'delivery' | 'intermediate' | 'proxy'  -> VideoToolbox (hardware, ~4x faster)
-          'master'                                -> libx264 (slow, max quality-per-bit)
-    Honors VIBE_ENCODER / VIBE_FAST env overrides; falls back to libx264 if VideoToolbox absent.
-    """
-    force = os.environ.get("VIBE_ENCODER", "").lower()
-    if os.environ.get("VIBE_FAST") == "0":
-        force = "x264"
-    want_vt = (force == "vt") or (tier != "master" and force != "x264")
-    if want_vt and _has_vt(ffmpeg):
-        br = bitrate or _bitrate_for(width, height)
-        return ["-c:v", "h264_videotoolbox", "-b:v", br, "-tag:v", "avc1", "-pix_fmt", "yuv420p"]
-    preset = "slow" if tier == "master" else "medium"
+
+def encoder_args(width, height, ffmpeg, *, tier="delivery", crf=18, bitrate=None):
+    """tier: delivery | intermediate | proxy | master"""
+    hw = _pick_hw(ffmpeg)
+    br = bitrate or _bitrate_for(width, height, tier)
+    if hw and tier != "master":
+        return _hw_args(hw, br, tier)
+
+    if tier == "master":
+        preset = "slow"
+        crf = min(crf, 16)
+    elif tier == "proxy":
+        preset = os.environ.get("VIBE_X264_PRESET", "ultrafast")
+        crf = max(crf, 22)
+    elif tier == "intermediate":
+        preset = os.environ.get("VIBE_X264_PRESET", "veryfast")
+        crf = max(crf, 20)
+    else:
+        preset = os.environ.get("VIBE_X264_PRESET", "fast")
     return ["-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-pix_fmt", "yuv420p"]

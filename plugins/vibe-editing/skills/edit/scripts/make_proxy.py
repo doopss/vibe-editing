@@ -72,14 +72,14 @@ def main():
            # proxy = small + fast; bitrate low on purpose (preview only)
            *encoder_args(a.max, int(a.max * 16 / 9), ff, tier="proxy", bitrate="8M"),
            "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(out)]
-    print(f"Proxy: {a.source.name} → {out.name} (≤{a.max}px, VideoToolbox)…", flush=True)
+    print(f"Proxy: {a.source.name} -> {out.name} (max {a.max}px)...", flush=True)
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
         sys.stderr.write(r.stderr[-1500:])
         return r.returncode
     src_mb = a.source.stat().st_size / 1e6
     out_mb = out.stat().st_size / 1e6
-    print(f"  ✅ {out}  ({src_mb:.0f}MB → {out_mb:.0f}MB, {src_mb/max(out_mb,0.1):.0f}x smaller)")
+    print(f"  OK {out}  ({src_mb:.0f}MB -> {out_mb:.0f}MB, {src_mb/max(out_mb,0.1):.0f}x smaller)")
     return 0
 
 

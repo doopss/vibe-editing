@@ -14,14 +14,17 @@ Config:
 from __future__ import annotations
 
 from _util import run as ff
+from fast_encode import encoder_args_for
 
-VERSION = "1.1.0"  # 1.1.0: head_pad — synthesize a small silent lead when the cut has none (sf #16)
+VERSION = "1.1.1"  # 1.1.1: explicit stream maps + 48kHz stereo AAC on delivery
 
 
 def run(work_dir, config, inputs, inputs_meta, project, manifest, out_path):
     prior = inputs[list(inputs.keys())[-1]]
     trim = float(config.get("head_trim", 0.063605))
     pad = float(config.get("head_pad", 0.0))
+
+    venc = encoder_args_for(prior, tier="delivery", bitrate="12M")
 
     if pad > 0:
         # Synthesize a short silent lead: hold the first frame for `pad` sec (tpad clone) and delay
@@ -31,19 +34,22 @@ def run(work_dir, config, inputs, inputs_meta, project, manifest, out_path):
               f"[0:a]adelay={ms}|{ms}[a]")
         ff(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", prior,
             "-filter_complex", fc, "-map", "[v]", "-map", "[a]",
-            "-c:v", "h264_videotoolbox", "-b:v", "12M", "-tag:v", "avc1", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", "-map_metadata", "-1", "-movflags", "+faststart", str(out_path)])
+            *venc,
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+            "-map_metadata", "-1", "-movflags", "+faststart", str(out_path)])
     elif trim <= 0:
-        # No trim — just re-encode at delivery bitrate
         ff(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", prior,
-            "-c:v", "h264_videotoolbox", "-b:v", "12M", "-tag:v", "avc1", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", "-map_metadata", "-1", "-movflags", "+faststart", str(out_path)])
+            "-map", "0:v", "-map", "0:a",
+            *venc,
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+            "-map_metadata", "-1", "-movflags", "+faststart", str(out_path)])
     else:
         fc = (f"[0:v]trim=start={trim},setpts=PTS-STARTPTS[v];"
               f"[0:a]atrim=start={trim},asetpts=PTS-STARTPTS[a]")
         ff(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", prior,
             "-filter_complex", fc, "-map", "[v]", "-map", "[a]",
-            "-c:v", "h264_videotoolbox", "-b:v", "12M", "-tag:v", "avc1", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", "-map_metadata", "-1", "-movflags", "+faststart", str(out_path)])
+            *venc,
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+            "-map_metadata", "-1", "-movflags", "+faststart", str(out_path)])
 
     return {"out": str(out_path), "meta": {"head_trim": trim}}
