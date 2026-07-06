@@ -39,20 +39,17 @@ description: >
 > **Ingest (Step 0):** `/edit` accepts a **local file**, a **YouTube URL** (fetched with `yt-dlp`), or a
 > **Google Drive link** (via the `footage-fetch` skill) — a bare `/edit <url>` downloads first, then runs.
 
-> **🛑 POST-MORTEM FROM Tier1 Q&A BATCH 2026-06-14 → 2026-06-16 — READ FIRST IF EDITING Q&A**
+> **🛑 THE Q&A DISCIPLINE LOOP — RUN ON EVERY Q&A CLIP (rules distilled from the Tier1 batch, 2026-06-14→16)**
 >
-> 8 rounds of revisions on an 18-clip batch before Operator was satisfied. ALL the defects were preventable with stricter pre-/post-build audit. Root causes + what to do every Q&A run, going forward:
+> An 18-clip batch took 8 revision rounds because gate steps were skipped. Every gate below maps
+> to a shipped defect — the full root-cause narrative is in
+> [`references/post_mortems.md`](references/post_mortems.md) (read it if a gate seems optional; none is).
+> The hard-won rules: non-negotiables are GATES not advice (`non_negotiables_check.py`) · visual
+> params are PER-CLIP, never global (no single zoom fits all guests) · RMS-profile every music
+> track (beat-drop >1s ⇒ `--music-ss`) · pad Whisper word-ends for soft consonants · never cam-cut
+> mid-completion · end on the natural button, not mid-thought · audit the BATCH before any rebuild
+> (`qa_prebuild_audit.py` fails in <5s what a 4K encode wastes 5–8 min shipping).
 >
-> ### Why the mistakes happened
-> 1. **I treated playbook non-negotiables as advisory** — silently fell back to "simplest valid floor" (single-cam Speaker) instead of doing split-screen. The playbook EXPLICITLY listed split-screen as non-negotiable #2. **FIX:** `non_negotiables_check.py` runs as a HARD GATE. Defensive pre-justification in the delivery README ("happy to do X as a V2 pass") is the smell — if I'm writing it before the user complains, I'm cutting a corner.
-> 2. **I configured visual params (zoom, eye) once GLOBALLY and shipped without per-clip visual verification.** Guests differ — Guest (short) needs zoom=1.15/eye=0.18; Guest (tall) hits the reframer's source-bound limit at the same settings; Guest (medium) worked at 0.95/0.10. There is NO single zoom that satisfies all guests. **FIX:** Step 9 now requires per-clip OPEN-FRAME extraction + visual face-position measurement BEFORE staging.
-> 3. **I shipped music tracks with slow build-up intros without profiling.** øfdream 27s, øneheart 17s, Gods creation 25s, Labrinth 4s — all bled boring intro under the hook. **FIX:** STEP 7 of qa_playbook.md mandates RMS profile of every picked track; if beat-drop > 1s, `--music-ss <N>` is required. Audit gate G5 automates this.
-> 4. **I cut segments on Whisper's word.end labels without padding for soft consonants.** "road." (-d) and "one." (-n) got mid-syllable clipped because Whisper's labels are 0.1–0.25s early on soft tails. **FIX:** G1 boundary-tail audit catches every flagged segment-end pre-build.
-> 5. **I cut cameras mid-completion.** Cut to Speaker while Guest was still saying "yeah trying to figure out…" — the source-time jump reads as "muted guest mic." **FIX:** G2 guest-completion audit catches same-conversation cam-cuts that skip prev-speaker words.
-> 6. **I ended clips on mid-thought, not the natural button.** Guest closed on "biggest, baddest one." instead of the punchier "So give the sickest one away." 1s later. **FIX:** G3 payoff-extension audit reads the 3s past EDL's last word for an imperative/connector-led button.
-> 7. **I optimized one clip at a time instead of running a batch-wide audit before each rebuild.** Every revision round revealed defects I should have caught proactively. **FIX:** `qa_prebuild_audit.py` runs all 6 gates in <5s on the EDL before any 4K encode burns 5–8 min. Cheaper to fail at audit than at human review.
->
-> ### The Q&A discipline going forward (autonomous-safe)
 > Run this loop per clip, in this order:
 > 0. **Design the CUT with the CONTRAST HOOK + HOOK→PAYOFF→TENSION method (`references/clipper_ai_prompt.md`) — the DEFAULT, not a remembered option.** WHAT-they-do→revenue hook; end on the portable PRINCIPLE, never a bare tactic/wind-down. Spine = [`references/QA_MASTER_SOP.md`](references/QA_MASTER_SOP.md).
 > 1. Design EDL + corrections.json + pick music
@@ -64,7 +61,9 @@ description: >
 > 7. SF-sf-audit + scorecard-audit (post-build)
 > 8. ONLY then declare clip ready
 >
-> A clip that skips any of these steps is a clip that ships defective. The Tier1 batch took 8 rounds because I skipped steps. Don't skip steps.
+> A clip that skips any of these steps is a clip that ships defective. Don't skip steps.
+> **Batch form of this loop: `scripts/qa_loop.py --deliver <20_DELIVER/vN>` — runs the gate battery
+> on every delivered clip and writes `DELIVERY_CHECKLIST.md`; loop fix→re-run until it exits 0.**
 
 > **LOCKED 2026-06-10.** One skill. One spine. Speaker count + camera count = the only branch
 > points. Each downstream capability (reframe, caption, audit) lives in its OWN skill — this
@@ -91,20 +90,11 @@ description: >
 > the FIRST time. Each gate below maps to a real mistake made this session; do NOT repeat them.
 
 > ### 🛑 MANDATORY OPENER GATE — RUN ON **EVERY** CLIP, EVERY TIME (not just flagged ones)
-> The #1 process failure this session: the gates existed but were run REACTIVELY — only on clips
-> Operator flagged — so a dead-air open (TheSecondArrow: 0.66s of silence + an "and so" before the
-> hook) and a rambly aside ("I've been looking into Buddhism lately, weirdly enough") shipped.
-> Before showing the user ANY clip, run BOTH checks on ALL of them — it is your job to catch
-> these, NOT the user's. These are RULES, not taste:
-> 1. **Onset (measure, don't eyeball):** transcribe/RMS the first ~1.5s. First audible speech must
->    be within ~50ms of frame 1, AND the first word must be the intended hook word. ASR labels lie
->    by seconds — snap the in-point to the measured acoustic onset, not `word.start`. If there's a
->    lead, trim it (`leadfix.head_trim`) or hard-set `cuts.json`, then re-measure.
-> 2. **Editorial opener (cold-viewer):** the clip must open on the HOOK. CUT any preface
->    ("with all that being said"), filler conjunction ("and so", "so"), or personal aside
->    ("…weirdly enough") that sits BEFORE the hook. If you ever catch yourself writing "aside is
->    acceptable / adds personality," that's a skipped check — apply the rule and cut it.
-> Do this per-clip and report the opener of each ("opens on: '<first words>', onset Xms") before delivery.
+> Proactive, not reactive — it is your job to catch these, NOT the user's. The two checks are
+> canonical at **Step 7b (editorial opener)** and **Step 7d (measured onset ≤50ms)**; `reqc.py` and
+> `qa_loop.py` automate both. Report the opener of each clip ("opens on: '<first words>', onset Xms")
+> before delivery. Origin story (TheSecondArrow dead-air open, the Buddhism aside):
+> `references/post_mortems.md`.
 
 **Manifest defaults (pipeline `single`):**
 ```json
@@ -197,20 +187,11 @@ clipping = waveform, not a re-transcript. Prove it on the REAL delivered file be
 
 ---
 
-## 🔒 GIT DISCIPLINE — the team workflow: know where every change lives, end every session committed (2026-06-17)
+## 🔒 GIT DISCIPLINE (2026-06-17)
 
-> **Two layers — never conflate them:**
-> - **Skill layer** = `${CLAUDE_PLUGIN_ROOT}/skills/` — the live "brain" Claude actually runs. Skills load ONLY from here. NEVER relocate it; it is not, and cannot become, the GitHub folder.
-> - **Repo layer** = the GitHub copies you commit and share with the team. Project repos live in the user's `~/Documents/GitHub/` folder. (The `edit` skill is special: it lives in-place at `${CLAUDE_PLUGIN_ROOT}/skills/edit`, which is itself a git repo; the full pipeline is mirrored to a bundle repo via its `sync.sh`.)
->
-> **The rule, every work session:**
-> 1. **Test the change locally as a skill FIRST.** Make the skill edit → apply it to a real video → confirm it works. NEVER commit broken or untested work.
-> 2. **When it works, commit it to GitHub** — at every natural stopping point and at session end. A change that exists only in the local skill (the "brain") and not in a repo is at risk and invisible to the team.
-> 3. **Always be able to answer "where is this change recorded?"** — in the repo, or only as a functional skill in `${CLAUDE_PLUGIN_ROOT}/skills`? Reconcile the two before stopping (diff the live skill against its repo — *is local the same as remote?*).
-> 4. **Shared, not siloed.** Skills live in GitHub so anyone can branch → improve → merge to main and everyone gets the upgrade. Innovation must not be bottlenecked by one person.
-> 5. **After editing any skill, TWO repos may need updating:** the affected in-place skill repo (commit + push) **and** the pipeline bundle (run its `sync.sh`, which re-copies every skill and pushes). Don't leave one stale.
->
-> Practical default: at the end of any session where a skill changed, commit + push the affected repo(s). If unsure, ASK "should I commit this to GitHub?" — once it's tested and working, the answer is yes.
+> Test a skill change locally FIRST, then commit + push at every natural stopping point; always be
+> able to answer "where is this change recorded?". Full team workflow (skill layer vs repo layer,
+> the two-repo sync rule): [`references/post_mortems.md`](references/post_mortems.md).
 
 ---
 
@@ -305,8 +286,13 @@ clipping = waveform, not a re-transcript. Prove it on the REAL delivered file be
 
 ## 🔒 PER-CLIP PRE-DELIVERY QC LEDGER — RUN ON **EVERY** CLIP, EVERY TIME (2026-06-11)
 
-> The human-readable form of `reqc.py` (Law 1). **Run this whole checklist on EVERY clip before showing
-> the user — proactively, on every render, not just clips they flag.** Verify by MEASUREMENT
+> **Automated front-end:** `python3 ${CLAUDE_PLUGIN_ROOT}/skills/edit/scripts/qa_loop.py --deliver
+> <20_DELIVER/vN> [--project <projects root>]` runs the full gate battery (qa_gauntlet: editorial ·
+> prebuild · framing · disfluency · caption-sync · reqc) on every delivered clip, layers the brand
+> checks from `brand/editorial_sop.md`, and writes **`DELIVERY_CHECKLIST.md`** next to the clips.
+> **Loop: fix → re-run until it exits 0.** Deliver only with the generated checklist; the three LLM
+> audits (audit-captions / audit-visual / audit-audio) are listed in it as unchecked boxes you run
+> at step 9. The ledger below is the human-readable form of the same bar. Verify by MEASUREMENT
 > (RMS/ffprobe/transcribe/diff/EAR), never by eye, never by re-transcript alone.
 
 **OPENER (every clip):**
@@ -380,6 +366,8 @@ Report each clip's opener + any fix BEFORE delivery: e.g. `AFewBadDays — opens
                       profile / off-angle / multi-person). Together they stop the "great line,
                       bad shot" clip. One-shot battery: `qa_gauntlet.py --clip <mp4> --project <dir>`
                       runs editorial + prebuild + framing_gate + reqc and BLOCKS on any fail.
+                      Batch: `qa_loop.py --deliver <20_DELIVER/vN>` gauntlets EVERY clip + brand
+                      checks and writes DELIVERY_CHECKLIST.md — loop fix→re-run until exit 0.
  8c. NON-NEGOTIABLES → `non_negotiables_check.py --project <clip_dir>` MUST exit 0 — code-enforced
                       audit of the 3 qa_playbook non-negotiables (audio 2-mic, split-screen face-tracked
                       for Q&A clips, captions money-compact). Blocks the all-cam=speaker shortcut on a
@@ -526,6 +514,7 @@ context lean instead of loading all 14 reference docs + every sub-skill on every
 
 | Job type | READ (`references/`) | SKIP | Skills to load |
 |---|---|---|---|
+| **ALL jobs (first)** | **the BRAND SOP: read `<repo>/brand/config.json` and the file its `editorial_sop` key points to (default `brand/editorial_sop.md` — hook/CTA/length/framing rules for THIS brand). Brand rules OVERRIDE the generic references below on any conflict.** | — | — |
 | Q&A / Hotline | **qa_playbook** (THE one-shot procedure — read first), **qa_clip_patterns** (rules+data), editorial_sop, assembly_cut_standard, QA_HOTLINE_SOP, hooks_taxonomy, subtitle_rules, ui_safe_zone | segment_select_tighten | horizontal-to-vertical (stage / split-top / guest), caption-clips, sf-audit, scorecard-audit |
 | Podcast (2-person) | segment_select_tighten, assembly_cut_standard, hooks_taxonomy, **longform_clip_patterns §6 (podcast FLIPS: bold_claim opens win, weld underperforms, interior-trim is fine)** | editorial_sop, QA_HOTLINE_SOP | horizontal-to-vertical (podcast / guest + split), caption-clips, both audits · select via **`clip_select.py --rules config/clip_lift_podcast.json`** |
 | Monologue / listicle | hooks_taxonomy, visual_guide, subtitle_rules, **longform_clip_patterns** | Q&A + podcast SOPs | listicle-short OR this spine, horizontal-to-vertical (talking-head), caption-clips |
@@ -624,6 +613,9 @@ speaker's audio is cleanest. Guest intro/questions often only exist clearly on t
 Choose the EXACT hook + payoff PHRASE for each candidate. Anchor WORD-PRECISE to the transcript.
 
 ### Universal rules:
+-1. **APPLY THE BRAND SOP** (loaded at Step 1b from `brand/config.json` → `editorial_sop`): its
+   hook/ending/length/framing rules bind every pick — e.g. never open on a literal question,
+   land on the brand's CTA pattern when the material supports it, respect the brand's target length.
 0. **🛑 VERIFY THE SHOT — run `shot_check.py` on EVERY candidate before you commit it.** Good words
    on a bad shot = a bad clip.
    `python3 ${CLAUDE_PLUGIN_ROOT}/skills/source-intel/scripts/shot_check.py SOURCE --start <in> --end <out>`
@@ -742,12 +734,7 @@ intro, guest monologue), using guest mic alone eliminates all host-mic bleed. Th
 shift is minimal for segments >1s and inaudible under speech. Use this for any segment
 where the non-active speaker's interjections can't be cleared by timing alone.
 
-(Learned 2026-06-11: V10 shipped Speaker's "cool" bleeding through the mixed audio at the
-seg 0→1 splice — Speaker was saying "Cool" on his lav at 2682.46, overlapping with the
-segment end at 2682.44. Also shipped Speaker's "Amazing" and "Based on contract" chopped
-mid-sentence at the seg 1→2 boundary — set the boundary based on TOM's speech without
-checking what SPEAKER was doing on his lav. Both fixed in V11 by checking both mics at
-every boundary.)
+(Origin: the V10/V11 bleed-and-chop story — `references/post_mortems.md`.)
 
 **Counter-cost (don't kill all room tone):** Single-mic fallback eliminates bleed but also
 strips the natural "we're in a room together" feel. Use it when the bleed is a clear
@@ -1095,10 +1082,7 @@ scan) prevents content bleed from entering the assembly in the first place. If a
 a "bad audio cut" that passed the level check, the root cause is almost always a 4PRE-d
 violation — speech on the non-active mic at the cut point.
 
-(Learned 2026-06-11: V8 had 5 audible pops caught by level checks. V10 had 0 pops but STILL
-had 2 bad audio cuts — Speaker's "cool" and "Based on contract" chopped at boundaries. Level
-checks said PASS. The problem was content bleed from the non-active mic, not level
-discontinuity. Added 4PRE-d to catch this class of error at boundary-setting time.)
+(Origin: the V8/V10 pops-vs-bleed story — `references/post_mortems.md`.)
 - **Frozen / held (dead) frame** → a duplicate frame at a transition (e.g. the reframer "holding" a crop when
   a face isn't detected on the cut frame). `qa_reframe_v2.py` no longer holds across a scene cut (fixed
   2026-06-11) — the per-segment interpolated position is the correct new angle. If a held frame still slips
@@ -1294,8 +1278,11 @@ Cold viewer test, context→payoff, one-arc rule, hook quality, payoff resolutio
 
 ## Step 10 — CONFIRM DELIVERY
 
-`render` already wrote `20_DELIVER/v<N>/<Brand-name>.mp4` as part of step 8. Verify it exists,
-show the user, log to `_project.md`.
+`render` already wrote `20_DELIVER/v<N>/<Brand-name>.mp4` as part of step 8. Before showing the
+user: run `python3 ${CLAUDE_PLUGIN_ROOT}/skills/edit/scripts/qa_loop.py --deliver 20_DELIVER/v<N>`
+until it exits 0 — it re-gauntlets every clip, runs the brand checks, and writes
+`20_DELIVER/v<N>/DELIVERY_CHECKLIST.md` (tick the three LLM-audit boxes from step 9 in it).
+Then verify the .mp4 exists, show the user WITH the checklist, log to `_project.md`.
 
 Brand name format: `BRAND_CONTENTTYPE_SOURCE_Title_Editor_YYYYMMDD_V#` — set in `manifest.output.name`.
 
@@ -1343,7 +1330,10 @@ loudly instead of corrupting a downstream stage silently.)
 | Doc | What it covers |
 |---|---|
 | `${CLAUDE_PLUGIN_ROOT}/vault/CLIP_CUTTING_PLAYBOOK.md` | THE global cutting bible — seam rules, true-end, fades, dead-air, verification |
-| `references/editorial_sop.md` | Speaker Q&A SF editing SOP |
+| `<repo>/brand/editorial_sop.md` (via `brand/config.json` → `editorial_sop`) | THE BRAND's hook/CTA/length/framing rules — overrides generic references (Step 1b) |
+| `references/editorial_sop.md` | Speaker Q&A SF editing SOP (generic method) |
+| `references/post_mortems.md` | The dated session narratives behind the gates (why each rule exists) |
+| `references/qa_v1_delivery_checklist.md` | Q&A delivery checklist (automated front-end: `scripts/qa_loop.py`) |
 | `references/assembly_cut_standard.md` | Q&A assembly-cut visual standard (locked) |
 | `references/visual_guide.md` | Angles, grade, captions, title cards |
 | `QA_HOTLINE_SOP.md` | Canonical Q&A/Hotline selection + editing rubric |
@@ -1364,6 +1354,8 @@ loudly instead of corrupting a downstream stage silently.)
 
 | Script | What it does |
 |---|---|
+| `scripts/qa_loop.py` | **THE delivery QA loop** — gauntlets every clip in `--deliver <dir>`, adds brand checks, writes `DELIVERY_CHECKLIST.md`; loop until exit 0 |
+| `scripts/qa_gauntlet.py` | One-shot per-clip gate battery (editorial · prebuild · framing · disfluency · caption-sync · reqc) |
 | `scripts/tam_select.py` | THE clip selection gate (TAM filter) — outputs hook_type + emotion + topic per candidate |
 | `scripts/set_caption_context.py` | Wire tam candidate's hook_type into manifest.json → stages.captions.context |
 | `scripts/tam_pipeline.py` | Segment → select per exchange (long sessions) |
@@ -1392,4 +1384,5 @@ loudly instead of corrupting a downstream stage silently.)
 ---
 
 > Generic skill — no brand baked in. Per-brand vocab / music / presets / overrides live in that
-> brand's folder and are passed by path, never hardcoded here.
+> brand's folder (`<repo>/brand/`, wired via `brand/config.json` — loaded at Step 1b) and are
+> passed by path, never hardcoded here.

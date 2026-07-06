@@ -1,5 +1,11 @@
 # Q&A V1 Delivery Checklist — THE GATE (locked 2026-06-04)
 
+> **Automated front-end:** `scripts/qa_loop.py --deliver <20_DELIVER/vN>` runs the deterministic
+> gates on every delivered clip and writes a per-clip `DELIVERY_CHECKLIST.md` (with the A–F items
+> below as the manual section). Loop fix→re-run until it exits 0, then tick the manual boxes.
+> Note: loudness target is **-16 LUFS ±2** (reqc's 2026-06-17 calibration), not the -14 mentioned
+> in the historical E-section below.
+
 **RULE:** No Q&A clip goes to the user for review until EVERY box below is ✅. If any is ❌, fix it first.
 Run this self-audit (extract frames + inspect) at the end of `qa_assemble`, before staging the file.
 This exists because a V1 shipped with all of these unmet — that's a V0.5, not a V1. (User, 2026-06-04.)

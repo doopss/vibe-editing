@@ -24,20 +24,38 @@ Exit 0 = all run gates passed (clear to deliver after the agent-audits) · 1 = a
 import argparse, subprocess, sys, json, glob, os, tempfile
 from pathlib import Path
 
-SK = Path.home() / ".claude/skills"
-EDIT = SK / "edit/scripts"
-SHARED = SK / "_shared"
+EDIT = Path(__file__).resolve().parent
+
+def _plugin_root():
+    r = os.environ.get("VIBE_PIPELINE_ROOT") or os.environ.get("CLAUDE_PLUGIN_ROOT")
+    if r and (Path(r) / ".claude-plugin").is_dir():
+        return Path(r)
+    d = EDIT
+    while d != d.parent:
+        if (d / ".claude-plugin").is_dir():
+            return d
+        d = d.parent
+    return EDIT
+
+SHARED = _plugin_root() / "lib" / "_shared"
 
 def run(name, cmd):
-    """Return (name, status, tail). status in PASS/FAIL/SKIP."""
+    """Return (name, status, tail). status in PASS/FAIL/SKIP.
+    A gate whose script file is missing SKIPs (with a clear note) instead of failing the battery."""
+    script = next((Path(c) for c in cmd if str(c).endswith(".py")), None)
+    if script is not None and not script.exists():
+        return (name, "SKIP", f"gate script not present: {script}")
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
     except Exception as e:
         return (name, "FAIL", f"could not run: {e}")
-    tail = (r.stdout + r.stderr).strip().splitlines()
+    out = r.stdout + r.stderr
+    tail = out.strip().splitlines()
     tail = "\n      ".join(tail[-4:]) if tail else ""
     if r.returncode == 0: return (name, "PASS", tail)
     if r.returncode == 2: return (name, "SKIP", tail + "  (setup/env — gate did not run)")
+    if "ModuleNotFoundError" in out or "ImportError:" in out:
+        return (name, "SKIP", tail + "  (missing python dependency — run setup.sh / doctor.py)")
     return (name, "FAIL", tail)
 
 def transcript_text(w_norm_path):

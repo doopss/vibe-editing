@@ -45,7 +45,7 @@ def _acq_load_keys():
             return
 _acq_load_keys()
 # ── end keys ──
-import os as _os, sys as _sys
+import os as _os, sys as _sys, pathlib as _pl
 def _acq_root():
     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
@@ -98,18 +98,34 @@ def _key():
 
 
 def transcribe(mp4: Path, key: str) -> dict:
-    mp3 = tempfile.mktemp(suffix=".mp3")
-    subprocess.run(["ffmpeg","-y","-v","error","-i",str(mp4),"-ac","1","-ar","16000",
-                    "-c:a","libmp3lame","-b:a","64k",mp3], check=True)
-    r = subprocess.run(["curl","-s","https://api.groq.com/openai/v1/audio/transcriptions",
-        "-H",f"Authorization: Bearer {key}","-F",f"file=@{mp3}","-F","model=whisper-large-v3",
-        "-F","response_format=verbose_json","-F","timestamp_granularities[]=word"],
-        capture_output=True, text=True)
-    os.unlink(mp3)
+    """Groq whisper transcription. On infra failure returns {"words":[], "text":"", "error": <detail>}
+    so qc_one can report TRANSCRIPTION FAILED (a broken check) instead of NO TRANSCRIPT (a silent clip)."""
+    fd, mp3 = tempfile.mkstemp(suffix=".mp3"); os.close(fd)
+    # curl reads the auth header from a config file, keeping the key off the argv (visible in `ps`)
+    cfd, cfg = tempfile.mkstemp(suffix=".curlrc"); os.close(cfd)
     try:
-        return json.loads(r.stdout)
-    except Exception:
-        return {"words": [], "text": ""}
+        enc = subprocess.run(["ffmpeg","-y","-v","error","-i",str(mp4),"-ac","1","-ar","16000",
+                        "-c:a","libmp3lame","-b:a","64k",mp3], capture_output=True, text=True)
+        if enc.returncode != 0:
+            return {"words": [], "text": "", "error": f"ffmpeg audio extract failed: {enc.stderr.strip()[-200:]}"}
+        Path(cfg).write_text(f'header = "Authorization: Bearer {key}"\n')
+        r = subprocess.run(["curl","-sS","--config",cfg,
+            "https://api.groq.com/openai/v1/audio/transcriptions",
+            "-F",f"file=@{mp3}","-F","model=whisper-large-v3",
+            "-F","response_format=verbose_json","-F","timestamp_granularities[]=word"],
+            capture_output=True, text=True)
+        if r.returncode != 0:
+            return {"words": [], "text": "", "error": f"curl exit {r.returncode}: {r.stderr.strip()[-200:]}"}
+        try:
+            d = json.loads(r.stdout)
+        except Exception:
+            return {"words": [], "text": "", "error": f"non-JSON Groq response: {r.stdout.strip()[:200]}"}
+        if isinstance(d, dict) and "error" in d:
+            return {"words": [], "text": "", "error": f"Groq API error: {json.dumps(d['error'])[:200]}"}
+        return d
+    finally:
+        Path(mp3).unlink(missing_ok=True)
+        Path(cfg).unlink(missing_ok=True)
 
 
 def double_takes(words):
@@ -137,10 +153,11 @@ def probe(mp4: Path) -> dict:
 
 
 def last_frame_luma(mp4: Path) -> float:
-    png = tempfile.mktemp(suffix=".png")
+    fd, png = tempfile.mkstemp(suffix=".png"); os.close(fd)
     subprocess.run(["ffmpeg","-y","-v","error","-sseof","-0.15","-i",str(mp4),"-frames:v","1",
                     "-vf","scale=64:114","-update","1",png], capture_output=True)
-    if not Path(png).exists():
+    if not Path(png).exists() or Path(png).stat().st_size == 0:
+        Path(png).unlink(missing_ok=True)
         return -1.0
     try:
         from PIL import Image
@@ -207,8 +224,10 @@ def qc_one(mp4: Path, key: str, project=None) -> dict:
         fl = sorted({w["word"] for w in ws if re.sub(r"[^a-z']","",w["word"].lower()) in FILLERS})
         if fl:
             issues.append(f"FILLER {fl}")
+    elif d.get("error"):
+        issues.append(f"TRANSCRIPTION FAILED (check did not run — fix the infra, not the clip): {d['error']}")
     else:
-        issues.append("NO TRANSCRIPT")
+        issues.append("NO TRANSCRIPT (no speech detected in the clip)")
     pr = probe(mp4)
     streams = pr.get("streams", [])
     v = next((s for s in streams if s["codec_type"]=="video"), {})
@@ -305,11 +324,11 @@ def _jumpcut_scan(mp4, project):
         return any(t0 - 0.02 <= w["start"] and w["end"] <= t1 + 0.02 and w["start"] < w["end"]
                    for w in words)
     def frame(t):
-        p = tempfile.mktemp(suffix=".png")
+        fd, p = tempfile.mkstemp(suffix=".png"); os.close(fd)
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t:.3f}", "-i", str(mp4),
                         "-frames:v", "1", "-vf", "scale=480:854", "-update", "1", p], capture_output=True)
-        img = cv2.imread(p, cv2.IMREAD_GRAYSCALE) if Path(p).exists() else None
-        if Path(p).exists(): Path(p).unlink()
+        img = cv2.imread(p, cv2.IMREAD_GRAYSCALE)  # None on empty/invalid file
+        Path(p).unlink(missing_ok=True)
         return img
     out, t = [], 0.0
     for i, s in enumerate(segs[:-1]):

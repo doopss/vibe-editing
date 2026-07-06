@@ -20,7 +20,7 @@ is FUSED to a loud next/cut word, to stop a leftover bleed). --floor: set ~7-10 
 mean_volume (run `ffmpeg -i RAW -af volumedetect -f null -` first). Quiet talker ~-33dB -> -52dB.
 """
 # ── vibe-editing portable path bootstrap (auto-inserted) ──
-import os as _os, sys as _sys
+import os as _os, sys as _sys, pathlib as _pl
 def _acq_root():
     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
