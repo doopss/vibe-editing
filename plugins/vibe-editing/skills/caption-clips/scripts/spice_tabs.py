@@ -19,7 +19,7 @@ Usage:
       --point "3.38:#1:OFFER" --point "8.02:#2:MARKETING" ... [--y 1140] [--fs N] [--out out.ass]
 """
 # ── vibe-editing portable path bootstrap (auto-inserted) ──
-import os as _os, sys as _sys
+import os as _os, sys as _sys, pathlib as _pl
 def _acq_root():
     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):

@@ -9,7 +9,7 @@ Env overrides:
     VIBE_X264_PRESET=fast  libx264 preset when software fallback is used
 """
 # ── vibe-editing portable path bootstrap (auto-inserted) ──
-import os as _os, sys as _sys
+import os as _os, sys as _sys, pathlib as _pl
 def _acq_root():
     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):

@@ -78,18 +78,17 @@ def detect_faces(source, sample_interval=10, duration=0):
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     frame_area = frame_w * frame_h
 
-    model_path = os.path.join(
-        os.path.dirname(os.path.abspath(__file__)),
-        "face_detection_yunet_2023mar.onnx",
-    )
-    if not os.path.exists(model_path):
-        data_dir = os.path.join(os.path.dirname(cv2.__file__), "data")
-        alt_path = os.path.join(data_dir, "face_detection_yunet_2023mar.onnx")
-        if os.path.exists(alt_path):
-            model_path = alt_path
-        else:
-            cap.release()
-            return _detect_faces_haar(source, sample_interval, duration)
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = [
+        os.environ.get("SOURCE_INTEL_YUNET_MODEL", ""),
+        os.path.join(here, "..", "..", "horizontal-to-vertical", "scripts", "yunet.onnx"),
+        os.path.join(here, "face_detection_yunet_2023mar.onnx"),
+        os.path.join(os.path.dirname(cv2.__file__), "data", "face_detection_yunet_2023mar.onnx"),
+    ]
+    model_path = next((os.path.abspath(p) for p in candidates if p and os.path.exists(p)), None)
+    if model_path is None:
+        cap.release()
+        return _detect_faces_haar(source, sample_interval, duration)
 
     detector = cv2.FaceDetectorYN.create(model_path, "", (frame_w, frame_h), 0.7)
 

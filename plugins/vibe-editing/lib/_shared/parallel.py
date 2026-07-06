@@ -20,7 +20,7 @@ runs at most VIBE_ENCODE_SLOTS (default 3) regardless of how many callers. Disab
 VIBE_NO_ENCODE_GATE=1.
 """
 # ── vibe-editing portable path bootstrap (auto-inserted) ──
-import os as _os, sys as _sys
+import os as _os, sys as _sys, pathlib as _pl
 def _acq_root():
     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
